@@ -1,0 +1,18 @@
+# Scales the worker on Kafka consumer lag with KEDA: few replicas when quiet, more when a backlog builds.
+# Replicas above the partition count would sit idle, so maxReplicaCount matches the 6 partitions.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: collections-worker
+spec:
+  scaleTargetRef:
+    name: collections-worker
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.kafka:9092
+        consumerGroup: collections-worker
+        topic: loan.status-changed
+        lagThreshold: "200"
