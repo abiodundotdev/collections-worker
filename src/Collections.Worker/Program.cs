@@ -1,3 +1,4 @@
+using Azure.Monitor.OpenTelemetry.Exporter;
 using Collections.Worker.Infrastructure;
 using Collections.Worker.Messaging;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,7 @@ builder.Services.AddKafkaMessaging(builder.Configuration);
 builder.Services.AddKafkaConsumer<KafkaCollectionsHandler>(builder.Configuration,
     builder.Configuration["Kafka:Topics:LoanStatus"] ?? "loan.status-changed",
     builder.Configuration["Kafka:Topics:Promises"] ?? "collections.promises");
+builder.Services.AddServiceBusTransport<KafkaCollectionsHandler>(builder.Configuration, "loan.status-changed", "collections.promises"); // Azure Service Bus when configured
 builder.Services.AddSingleton<IActionGateway, KafkaActionGateway>();
 builder.Services.AddSingleton<ActionDispatcher>();
 if (builder.Configuration["Actions:Enabled"] != "false")
@@ -32,11 +34,13 @@ builder.Services.AddHealthChecks().AddDbContextCheck<CollectionsDbContext>("data
 
 builder.Logging.AddJsonConsole(o => o.IncludeScopes = true);
 builder.Logging.AddOpenTelemetry(o => { o.IncludeFormattedMessage = true; o.IncludeScopes = true; });
+// Application Insights: set APPLICATIONINSIGHTS_CONNECTION_STRING and traces, metrics and logs are exported there too.
+var appInsights = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"];
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(r => r.AddService("collections-worker", serviceVersion: "1.0.0"))
-    .WithTracing(t => t.AddAspNetCoreInstrumentation().AddSource(KafkaTelemetry.SourceName).AddOtlpExporter())
-    .WithMetrics(m => m.AddAspNetCoreInstrumentation().AddRuntimeInstrumentation().AddMeter(CollectionsMetrics.MeterName).AddOtlpExporter())
-    .WithLogging(l => l.AddOtlpExporter());
+    .WithTracing(t => { t.AddAspNetCoreInstrumentation().AddSource(KafkaTelemetry.SourceName).AddSource("Azure.Messaging.ServiceBus.*").AddOtlpExporter(); if (!string.IsNullOrWhiteSpace(appInsights)) t.AddAzureMonitorTraceExporter(o => o.ConnectionString = appInsights); })
+    .WithMetrics(m => { m.AddAspNetCoreInstrumentation().AddRuntimeInstrumentation().AddMeter(CollectionsMetrics.MeterName).AddOtlpExporter(); if (!string.IsNullOrWhiteSpace(appInsights)) m.AddAzureMonitorMetricExporter(o => o.ConnectionString = appInsights); })
+    .WithLogging(l => { l.AddOtlpExporter(); if (!string.IsNullOrWhiteSpace(appInsights)) l.AddAzureMonitorLogExporter(o => o.ConnectionString = appInsights); });
 
 var app = builder.Build();
 using (var scope = app.Services.CreateScope())
